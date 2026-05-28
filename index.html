@@ -1,0 +1,741 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Music Visualization</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500&display=swap" rel="stylesheet">
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            background-color: #000;
+            font-family: 'Outfit', sans-serif;
+        }
+        canvas {
+            display: block;
+        }
+        #controls {
+            position: fixed;
+            bottom: 20px;
+            width: 100%;
+            text-align: center;
+            z-index: 100;
+        }
+        button {
+            background: rgba(255, 255, 255, 0.9);
+            border: none;
+            color: black;
+            width: 40px;
+            height: 40px;
+            margin: 0 8px;
+            border-radius: 50%;
+            cursor: pointer;
+            font-size: 0;
+            transition: all 0.3s;
+            position: relative;
+            backdrop-filter: blur(8px);
+            -webkit-backdrop-filter: blur(8px);
+            box-shadow: 0 0 12px rgba(255, 255, 255, 0.2);
+        }
+        button:hover {
+            background: rgba(255, 255, 255, 1);
+            transform: scale(1.1);
+            box-shadow: 0 0 15px rgba(255, 255, 255, 0.3);
+        }
+        button::before {
+            content: '';
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            width: 0;
+            height: 0;
+        }
+        /* 播放图标 (默认) */
+        #playPauseBtn::before {
+            border-style: solid;
+            border-width: 8px 0 8px 14px;
+            border-color: transparent transparent transparent #000000;
+            left: 55%;
+            transition: all 0.2s;
+        }
+        
+        /* 暂停图标 (当按钮有is-playing类时) */
+        #playPauseBtn.is-playing::before,
+        #playPauseBtn.is-playing::after {
+            content: '';
+            position: absolute;
+            width: 4px;
+            height: 13px;
+            background: #000000;
+            top: 50%;
+            transform: translateY(-50%);
+            border: none;
+        }
+        #playPauseBtn.is-playing::before {
+            left: calc(50% - 6px);
+        }
+        #playPauseBtn.is-playing::after {
+            content: '';
+            left: auto;
+            right: calc(50% - 6px);
+        }
+        #title {
+            position: fixed;
+            top: 20px;
+            width: 100%;
+            text-align: center;
+            color: white;
+            z-index: 100;
+        }
+        h1 {
+            font-family: 'Outfit', sans-serif;
+            font-size: 24px;
+            font-weight: bold;
+            /* 移除字间距设置，使用字体原本的字间距 */
+            text-shadow: 0 0 10px rgba(255, 255, 255, 0.5);
+            text-transform: capitalize; /* 首字母大写，其他小写 */
+        }
+    </style>
+</head>
+<body>
+    <div id="title">
+        <h1>Villanelle</h1>
+    </div>
+    <div id="controls">
+        <button id="playPauseBtn" aria-label="Play/Pause"></button>
+    </div>
+
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script>
+        // Main variables
+        let scene, camera, renderer;
+        let particles, geometry, materials = [];
+        let analyzer, audioContext, audioSource;
+        let audio = new Audio('Villanelle.mp3');
+        let dataArray, bufferLength;
+        let isPlaying = false;
+        
+        // Initialize Three.js scene
+        function init() {
+            scene = new THREE.Scene();
+            
+            // Create camera
+            camera = new THREE.PerspectiveCamera(65, window.innerWidth / window.innerHeight, 0.1, 1000);
+            camera.position.z = 45; // 更增加z轴距离，让粒子更分散
+            
+            // Create renderer
+            renderer = new THREE.WebGLRenderer({ antialias: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setPixelRatio(window.devicePixelRatio);
+            document.body.appendChild(renderer.domElement);
+            
+            // Create particle system
+            createParticleSystem();
+            
+            // Setup audio analyzer
+            setupAudioAnalyzer();
+            
+            // Handle window resize
+            window.addEventListener('resize', onWindowResize);
+            
+            // Setup combined play/pause control
+            document.getElementById('playPauseBtn').addEventListener('click', function() {
+                if (isPlaying) {
+                    pauseAudio();
+                    this.classList.remove('is-playing');
+                } else {
+                    playAudio();
+                    this.classList.add('is-playing');
+                }
+            });
+            
+            // Start animation loop
+            animate();
+        }
+        
+        // Create particle system
+        function createParticleSystem() {
+            // Create particles geometry
+            geometry = new THREE.BufferGeometry();
+            const particleCount = 2500; // Further reduced particle count
+            const positions = new Float32Array(particleCount * 3);
+            const colors = new Float32Array(particleCount * 3);
+            
+            // Create different particle groups
+            const particleGroups = 4; // Reduced number of groups
+            const particlesPerGroup = particleCount / particleGroups;
+            
+            for (let i = 0; i < particleCount; i++) {
+                // Determine which group this particle belongs to
+                const groupIndex = Math.floor(i / particlesPerGroup);
+                
+                // Different distribution for each group
+                let radius, theta, phi;
+                
+                switch (groupIndex) {
+                    case 0: // Sphere
+                        radius = 10 + Math.random() * 5;
+                        theta = Math.random() * Math.PI * 2;
+                        phi = Math.random() * Math.PI;
+                        positions[i * 3] = radius * Math.sin(phi) * Math.cos(theta);
+                        positions[i * 3 + 1] = radius * Math.sin(phi) * Math.sin(theta);
+                        positions[i * 3 + 2] = radius * Math.cos(phi);
+                        break;
+                    case 1: // Inner Sphere
+                        radius = 5 + Math.random() * 3;
+                        theta = Math.random() * Math.PI * 2;
+                        phi = Math.random() * Math.PI;
+                        positions[i * 3] = radius * Math.sin(phi) * Math.cos(theta);
+                        positions[i * 3 + 1] = radius * Math.sin(phi) * Math.sin(theta);
+                        positions[i * 3 + 2] = radius * Math.cos(phi);
+                        break;
+                    case 2: // Circular halo
+                        radius = 12 + Math.random() * 4;
+                        theta = Math.random() * Math.PI * 2;
+                        phi = (Math.random() * 0.5 + 0.75) * Math.PI; // Concentrated around equator
+                        positions[i * 3] = radius * Math.sin(phi) * Math.cos(theta);
+                        positions[i * 3 + 1] = radius * Math.sin(phi) * Math.sin(theta);
+                        positions[i * 3 + 2] = radius * Math.cos(phi) * 0.3; // Flattened in z-direction
+                        break;
+                    case 3: // Outer sphere
+                        radius = 15 + Math.random() * 5; // Less variance
+                        theta = Math.random() * Math.PI * 2;
+                        phi = Math.random() * Math.PI;
+                        positions[i * 3] = radius * Math.sin(phi) * Math.cos(theta);
+                        positions[i * 3 + 1] = radius * Math.sin(phi) * Math.sin(theta);
+                        positions[i * 3 + 2] = radius * Math.cos(phi); // Not flattened
+                        break;
+                }
+                
+                // Generate colors
+                switch (groupIndex) {
+                    case 0: // Blue to purple (soft)
+                        colors[i * 3] = 0.1 + Math.random() * 0.1;
+                        colors[i * 3 + 1] = 0.1 + Math.random() * 0.1;
+                        colors[i * 3 + 2] = 0.4 + Math.random() * 0.2;
+                        break;
+                    case 1: // Light blue (ethereal)
+                        colors[i * 3] = 0.2 + Math.random() * 0.1;
+                        colors[i * 3 + 1] = 0.3 + Math.random() * 0.1;
+                        colors[i * 3 + 2] = 0.5 + Math.random() * 0.2;
+                        break;
+                    case 2: // Soft purple glow
+                        colors[i * 3] = 0.3 + Math.random() * 0.1;
+                        colors[i * 3 + 1] = 0.1 + Math.random() * 0.1;
+                        colors[i * 3 + 2] = 0.4 + Math.random() * 0.1;
+                        break;
+                    case 3: // White-blue (diffused light)
+                        colors[i * 3] = 0.4 + Math.random() * 0.3;
+                        colors[i * 3 + 1] = 0.4 + Math.random() * 0.3;
+                        colors[i * 3 + 2] = 0.6 + Math.random() * 0.3;
+                        break;
+                }
+            }
+            
+            geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+            geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+            
+            // Create material
+            const material = new THREE.PointsMaterial({
+                size: 0.25, // Even smaller points for less dense appearance
+                vertexColors: true,
+                transparent: false, // No transparency for sharper edges
+                blending: THREE.NormalBlending, // Use normal blending instead of additive
+                // No texture map for square particles
+            });
+            
+            // Create particle system
+            particles = new THREE.Points(geometry, material);
+            scene.add(particles);
+            
+            // 增加视觉效果的动态光照系统
+            
+            // 动态环境光
+            const ambientLight = new THREE.AmbientLight(0x222222);
+            scene.add(ambientLight);
+            
+            // 创建几个动态变化的彩色聚光灯，增强视觉效果
+            // 为不同主题准备不同的光源颜色
+            // 主题1: 蓝紫色调
+            const blueLight = new THREE.PointLight(0x3366ff, 1, 100);
+            blueLight.position.set(30, 0, 15);
+            scene.add(blueLight);
+            
+            // 主题2: 红橙色调
+            const redLight = new THREE.PointLight(0xff3366, 1, 100);
+            redLight.position.set(-30, 0, 15);
+            scene.add(redLight);
+            
+            // 主题3: 绿青色调
+            const greenLight = new THREE.PointLight(0x33ff66, 1, 100);
+            greenLight.position.set(0, 30, 15);
+            scene.add(greenLight);
+            
+            // 主题4: 紫粉色调
+            const purpleLight = new THREE.PointLight(0xaa33ff, 1, 100);
+            purpleLight.position.set(0, -30, 15);
+            scene.add(purpleLight);
+            
+            // 存储光源供动画使用
+            this.spotLights = [blueLight, redLight, greenLight, purpleLight];
+            
+            // 背景光晕效果
+            const directionalLight = new THREE.DirectionalLight(0xffffff, 0.5);
+            directionalLight.position.set(1, 1, 1);
+            scene.add(directionalLight);
+        }
+        
+        // Setup audio analyzer
+        function setupAudioAnalyzer() {
+            audioContext = new (window.AudioContext || window.webkitAudioContext)();
+            analyzer = audioContext.createAnalyser();
+            analyzer.fftSize = 1024;
+            bufferLength = analyzer.frequencyBinCount;
+            dataArray = new Uint8Array(bufferLength);
+            
+            audio.addEventListener('canplay', function() {
+                console.log('音频已加载并准备播放');
+                if (!audioSource) {
+                    audioSource = audioContext.createMediaElementSource(audio);
+                    audioSource.connect(analyzer);
+                    analyzer.connect(audioContext.destination);
+                }
+            });
+            
+            audio.addEventListener('error', function(e) {
+                console.error('音频加载错误:', e);
+                alert('音频加载错误: ' + audio.error.message);
+            });
+            
+            audio.addEventListener('ended', function() {
+                isPlaying = false;
+                const playPauseBtn = document.getElementById('playPauseBtn');
+                playPauseBtn.classList.remove('is-playing');
+            });
+        }
+        
+        // Play audio function
+        function playAudio() {
+            if (audioContext.state === 'suspended') {
+                audioContext.resume();
+            }
+            
+            if (!isPlaying) {
+                // 添加错误处理
+                audio.play().catch(error => {
+                    console.error('音频播放失败:', error);
+                    alert('无法播放音频: ' + error.message);
+                });
+                isPlaying = true;
+            }
+        }
+        
+        // Pause audio function
+        function pauseAudio() {
+            if (isPlaying) {
+                audio.pause();
+                isPlaying = false;
+            }
+        }
+        
+        // Handle window resize
+        function onWindowResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        }
+        
+        // Animation loop
+        function animate() {
+            requestAnimationFrame(animate);
+            
+            // 时间变量 - 用于所有动画
+            const time = Date.now() * 0.001;
+            
+            // 定义默认的音频值，确保即使在音乐未播放时也有运动
+            let bass = 0, lowMid = 0, mid = 0, highMid = 0, treble = 0;
+            
+            // 如果正在播放音乐，获取实际音频数据
+            if (isPlaying) {
+                analyzer.getByteFrequencyData(dataArray);
+                bass = getAverageVolume(dataArray, 0, 10) / 255;
+                lowMid = getAverageVolume(dataArray, 10, 100) / 255;
+                mid = getAverageVolume(dataArray, 100, 200) / 255;
+                highMid = getAverageVolume(dataArray, 200, 300) / 255;
+                treble = getAverageVolume(dataArray, 300, 400) / 255;
+            }
+            
+            // 基础动画效果 - 无论是否有音乐播放都会执行
+            // 动态粒子系统旋转
+            const baseRotationX = Math.sin(time * 0.3) * 0.003;
+            const baseRotationY = Math.cos(time * 0.2) * 0.005;
+            
+            // 音频影响的附加旋转 - 现在安全，因为我们有默认值
+            const extraRotationX = bass * 0.002 * Math.sin(time * 2);
+            const extraRotationY = mid * 0.004 * Math.cos(time);
+            
+            // 应用旋转
+            particles.rotation.x += baseRotationX + extraRotationX;
+            particles.rotation.y += baseRotationY + extraRotationY;
+            
+            // 添加Z轴旋转，增加3D效果
+            particles.rotation.z = Math.sin(time * 0.1) * 0.05;
+            
+            // 动态更新光源，创造动感光效
+            if (this.spotLights) {
+                // 获取当前颜色主题时间段
+                const audioTimeSegment = Math.floor(time % 20); // 20秒一个完整循环
+                let primaryLightIndex;
+                
+                // 确定主要光源
+                if (audioTimeSegment < 5) {
+                    // 蓝紫主题
+                    primaryLightIndex = 0;
+                } else if (audioTimeSegment < 10) {
+                    // 红橙主题
+                    primaryLightIndex = 1;
+                } else if (audioTimeSegment < 15) {
+                    // 绿青主题
+                    primaryLightIndex = 2;
+                } else {
+                    // 紫粉主题
+                    primaryLightIndex = 3;
+                }
+                
+                // 过渡平滑度
+                const transitionProgress = (audioTimeSegment % 5) / 5; // 在每个5秒段内的进度 (0-1)
+                const smoothTransition = Math.sin(transitionProgress * Math.PI) * 0.5 + 0.5; // 平滑过渡曲线 (0-1)
+                
+                // 更新所有光源，但主题相关的光源强度更高
+                for (let i = 0; i < this.spotLights.length; i++) {
+                    // 基础强度
+                    let baseIntensity = 0.3; // 非当前主题的灯光保持低强度
+                    
+                    // 如果是当前主题的主光源，增加强度
+                    if (i === primaryLightIndex) {
+                        baseIntensity = 2.0; // 当前主题的灯光强度高
+                    } else if ((i === (primaryLightIndex + 1) % 4) || (i === (primaryLightIndex + 3) % 4)) {
+                        // 相邻主题的灯光有中等强度，用于过渡
+                        baseIntensity = 0.5 + smoothTransition * 0.8;
+                    }
+                    
+                    // 应用音频强度调制
+                    switch(i) {
+                        case 0: // 蓝光 - 由低音调制
+                            this.spotLights[i].intensity = baseIntensity + bass * 2;
+                            this.spotLights[i].position.x = 30 * Math.sin(time * 0.4);
+                            this.spotLights[i].position.y = 10 * Math.cos(time * 0.5);
+                            break;
+                        case 1: // 红光 - 由中频调制
+                            this.spotLights[i].intensity = baseIntensity + mid * 2;
+                            this.spotLights[i].position.x = -30 * Math.cos(time * 0.3);
+                            this.spotLights[i].position.y = -10 * Math.sin(time * 0.4);
+                            break;
+                        case 2: // 绿光 - 由中高频调制
+                            this.spotLights[i].intensity = baseIntensity + highMid * 2;
+                            this.spotLights[i].position.y = 30 * Math.sin(time * 0.2);
+                            this.spotLights[i].position.x = 15 * Math.cos(time * 0.3);
+                            break;
+                        case 3: // 紫光 - 由高频调制
+                            this.spotLights[i].intensity = baseIntensity + treble * 2;
+                            this.spotLights[i].position.y = -30 * Math.cos(time * 0.3);
+                            this.spotLights[i].position.x = -15 * Math.sin(time * 0.4);
+                            break;
+                    }
+                }
+            }
+            
+            // Update particles based on audio data if playing
+            if (isPlaying) {
+                analyzer.getByteFrequencyData(dataArray);
+                
+                const positions = geometry.attributes.position.array;
+                const colors = geometry.attributes.color.array;
+                
+                // Different frequency bands
+                const bass = getAverageVolume(dataArray, 0, 10) / 255;
+                const lowMid = getAverageVolume(dataArray, 10, 100) / 255;
+                const mid = getAverageVolume(dataArray, 100, 200) / 255;
+                const highMid = getAverageVolume(dataArray, 200, 300) / 255;
+                const treble = getAverageVolume(dataArray, 300, 400) / 255;
+                
+                for (let i = 0; i < positions.length; i += 3) {
+                    // Determine which group this particle belongs to
+                    const particleIndex = i / 3;
+                    const particleCount = positions.length / 3;
+                    const groupIndex = Math.floor((particleIndex / particleCount) * 5);
+                    
+                    // Modulate based on audio frequencies
+                    switch (groupIndex) {
+                        case 0: // Inner core responds to bass
+                            if (i % 4 === 0) {
+                                // 强化脉动核心 - 给低音更大影响
+                                const factor = 1 + bass * 0.8;
+                                positions[i] *= factor;
+                                positions[i+1] *= factor;
+                                positions[i+2] *= factor;
+                                
+                                // 添加爆发效果 - 当低音强度高时
+                                if (bass > 0.7) {
+                                    const burstFactor = 1 + (bass - 0.7) * 2;
+                                    positions[i] *= burstFactor;
+                                    positions[i+1] *= burstFactor;
+                                    positions[i+2] *= burstFactor;
+                                }
+                            }
+                            break;
+                        case 1: // Inner sphere with swirl
+                            if (i % 3 === 0) {
+                                // 旋转效果
+                                const time = Date.now() * 0.0004;
+                                const angle = time + lowMid * 2;
+                                const radius = Math.sqrt(positions[i]**2 + positions[i+1]**2);
+                                
+                                // 添加漩涡效果
+                                positions[i] = radius * Math.cos(angle);
+                                positions[i+1] = radius * Math.sin(angle);
+                                
+                                // 呼吸效果
+                                const breatheFactor = 1 + 0.3 * Math.sin(time * 2) * lowMid;
+                                positions[i] *= breatheFactor;
+                                positions[i+1] *= breatheFactor;
+                                positions[i+2] *= 1 + lowMid * 0.3;
+                            }
+                            break;
+                        case 2: // Circular halo responds to mid frequencies with wave patterns
+                            if (i % 2 === 0) {
+                                // 获取距离和角度
+                                const dist = Math.sqrt(positions[i]**2 + positions[i+1]**2);
+                                const angle = Math.atan2(positions[i+1], positions[i]);
+                                
+                                // 创建波浪效果
+                                const waveAmp = mid * 0.6; // 波浪强度
+                                const waveFreq = 6; // 波浪频率
+                                const wavePhase = Date.now() * 0.002; // 波浪移动
+                                const waveFactor = 1 + waveAmp * Math.sin(angle * waveFreq + wavePhase);
+                                
+                                const newDist = dist * waveFactor;
+                                
+                                positions[i] = newDist * Math.cos(angle);
+                                positions[i+1] = newDist * Math.sin(angle);
+                                
+                                // 垂直波动
+                                positions[i+2] = positions[i+2] + Math.sin(angle * 3 + wavePhase) * mid * 3;
+                            }
+                            break;
+                        case 3: // Outer sphere with explosive reactions to treble
+                            if (i % 2 === 0) {
+                                // 旋转效果
+                                const time = Date.now() * 0.0003;
+                                const rotationSpeed = 0.2 + treble * 0.4; // 高音增加旋转速度
+                                const angle = time * rotationSpeed;
+                                
+                                const x = positions[i];
+                                const y = positions[i+1];
+                                positions[i] = x * Math.cos(angle) - y * Math.sin(angle);
+                                positions[i+1] = x * Math.sin(angle) + y * Math.cos(angle);
+                                
+                                // 高音爆发效果
+                                if (treble > 0.65) {
+                                    const explosionFactor = 1 + (treble - 0.65) * 3;
+                                    const dist = Math.sqrt(positions[i]**2 + positions[i+1]**2 + positions[i+2]**2);
+                                    const normalizedDir = [positions[i]/dist, positions[i+1]/dist, positions[i+2]/dist];
+                                    
+                                    // 向外爆发
+                                    positions[i] += normalizedDir[0] * explosionFactor;
+                                    positions[i+1] += normalizedDir[1] * explosionFactor;
+                                    positions[i+2] += normalizedDir[2] * explosionFactor;
+                                }
+                            }
+                            break;
+                    }
+                    
+                    // Enhanced color effects based on audio
+                    const time = Date.now() * 0.001;
+                    
+                    // 音乐节奏强度生成脉冲效果
+                    const beatIntensity = bass * 0.7 + mid * 0.3;
+                    const pulseEffect = 0.7 + Math.sin(time * 3) * 0.3 * beatIntensity;
+                    
+                    // 根据音乐频率和时间变化着色 - 添加更多变化和渐变过渡
+                    // 音频时间轨迹 - 每隔几秒变化一次颜色主题
+                    const audioTimeSegment = Math.floor(time % 20); // 20秒一个完整循环
+                    
+                    let colorTheme;
+                    
+                    // 根据时间段选择不同的颜色主题
+                    if (audioTimeSegment < 5) {
+                        // 主题1: 蓝紫色调
+                        colorTheme = 1;
+                    } else if (audioTimeSegment < 10) {
+                        // 主题2: 红橙色调
+                        colorTheme = 2;
+                    } else if (audioTimeSegment < 15) {
+                        // 主题3: 绿青色调
+                        colorTheme = 3;
+                    } else {
+                        // 主题4: 紫粉色调
+                        colorTheme = 4;
+                    }
+                    
+                    // 颜色强度调制 - 为平滑过渡
+                    const transitionProgress = (audioTimeSegment % 5) / 5; // 在每个5秒段内的进度 (0-1)
+                    const smoothTransition = Math.sin(transitionProgress * Math.PI) * 0.5 + 0.5; // 平滑过渡曲线 (0-1)
+                    
+                    // 应用颜色变化
+                    switch(groupIndex) {
+                        case 0: // 内核粒子
+                            if (colorTheme === 1) {
+                                // 蓝紫主题
+                                colors[i] = Math.min(1.0, 0.1 + bass * 0.7 * smoothTransition);
+                                colors[i+1] = Math.min(1.0, 0.1 + mid * 0.5 * smoothTransition);
+                                colors[i+2] = Math.min(1.0, 0.8 + bass * 0.4 * pulseEffect);
+                            } else if (colorTheme === 2) {
+                                // 红橙主题
+                                colors[i] = Math.min(1.0, 0.8 + bass * 0.7 * pulseEffect);
+                                colors[i+1] = Math.min(1.0, 0.3 + mid * 0.4 * smoothTransition);
+                                colors[i+2] = Math.min(1.0, 0.1 + bass * 0.2 * smoothTransition);
+                            } else if (colorTheme === 3) {
+                                // 绿青主题
+                                colors[i] = Math.min(1.0, 0.1 + bass * 0.3 * smoothTransition);
+                                colors[i+1] = Math.min(1.0, 0.7 + mid * 0.5 * pulseEffect);
+                                colors[i+2] = Math.min(1.0, 0.5 + bass * 0.3 * smoothTransition);
+                            } else {
+                                // 紫粉主题
+                                colors[i] = Math.min(1.0, 0.7 + bass * 0.5 * pulseEffect);
+                                colors[i+1] = Math.min(1.0, 0.1 + mid * 0.2 * smoothTransition);
+                                colors[i+2] = Math.min(1.0, 0.7 + bass * 0.5 * smoothTransition);
+                            }
+                            break;
+                            
+                        case 1: // 内部球体
+                            if (colorTheme === 1) {
+                                // 蓝紫主题
+                                colors[i] = Math.min(1.0, 0.2 + lowMid * 0.4 * smoothTransition);
+                                colors[i+1] = Math.min(1.0, 0.2 + lowMid * 0.5 * smoothTransition);
+                                colors[i+2] = Math.min(1.0, 0.9 + lowMid * 0.3 * pulseEffect);
+                            } else if (colorTheme === 2) {
+                                // 红橙主题
+                                colors[i] = Math.min(1.0, 0.9 + lowMid * 0.3 * pulseEffect);
+                                colors[i+1] = Math.min(1.0, 0.5 + lowMid * 0.5 * smoothTransition);
+                                colors[i+2] = Math.min(1.0, 0.1 + lowMid * 0.2 * smoothTransition);
+                            } else if (colorTheme === 3) {
+                                // 绿青主题
+                                colors[i] = Math.min(1.0, 0.1 + lowMid * 0.3 * smoothTransition);
+                                colors[i+1] = Math.min(1.0, 0.8 + lowMid * 0.4 * pulseEffect);
+                                colors[i+2] = Math.min(1.0, 0.6 + lowMid * 0.4 * smoothTransition);
+                            } else {
+                                // 紫粉主题
+                                colors[i] = Math.min(1.0, 0.8 + lowMid * 0.4 * pulseEffect);
+                                colors[i+1] = Math.min(1.0, 0.2 + lowMid * 0.3 * smoothTransition);
+                                colors[i+2] = Math.min(1.0, 0.8 + lowMid * 0.3 * smoothTransition);
+                            }
+                            break;
+                            
+                        case 2: // 环形光晕
+                            if (colorTheme === 1) {
+                                // 蓝紫主题
+                                colors[i] = Math.min(1.0, 0.3 + mid * 0.5 * smoothTransition * pulseEffect);
+                                colors[i+1] = Math.min(1.0, 0.2 + mid * 0.3 * smoothTransition);
+                                colors[i+2] = Math.min(1.0, 0.8 + mid * 0.4 * pulseEffect);
+                            } else if (colorTheme === 2) {
+                                // 红橙主题
+                                colors[i] = Math.min(1.0, 0.9 + mid * 0.3 * pulseEffect);
+                                colors[i+1] = Math.min(1.0, 0.6 + mid * 0.4 * smoothTransition * pulseEffect);
+                                colors[i+2] = Math.min(1.0, 0.1 + mid * 0.1 * smoothTransition);
+                            } else if (colorTheme === 3) {
+                                // 绿青主题
+                                colors[i] = Math.min(1.0, 0.1 + mid * 0.2 * smoothTransition);
+                                colors[i+1] = Math.min(1.0, 0.8 + mid * 0.4 * pulseEffect);
+                                colors[i+2] = Math.min(1.0, 0.7 + mid * 0.3 * smoothTransition * pulseEffect);
+                            } else {
+                                // 紫粉主题
+                                colors[i] = Math.min(1.0, 0.8 + mid * 0.4 * pulseEffect);
+                                colors[i+1] = Math.min(1.0, 0.1 + mid * 0.2 * smoothTransition);
+                                colors[i+2] = Math.min(1.0, 0.8 + mid * 0.4 * smoothTransition * pulseEffect);
+                            }
+                            break;
+                            
+                        case 3: // 外层粒子
+                            const shimmer = treble > 0.6 ? 1.5 : 1.0;
+                            
+                            if (colorTheme === 1) {
+                                // 蓝紫主题
+                                colors[i] = Math.min(1.0, 0.4 + highMid * 0.4 * smoothTransition * shimmer);
+                                colors[i+1] = Math.min(1.0, 0.4 + treble * 0.3 * smoothTransition * shimmer);
+                                colors[i+2] = Math.min(1.0, 0.9 + treble * 0.3 * shimmer);
+                            } else if (colorTheme === 2) {
+                                // 红橙主题
+                                colors[i] = Math.min(1.0, 0.9 + highMid * 0.3 * shimmer);
+                                colors[i+1] = Math.min(1.0, 0.7 + treble * 0.3 * smoothTransition * shimmer);
+                                colors[i+2] = Math.min(1.0, 0.2 + treble * 0.2 * smoothTransition * shimmer);
+                            } else if (colorTheme === 3) {
+                                // 绿青主题
+                                colors[i] = Math.min(1.0, 0.2 + highMid * 0.3 * smoothTransition * shimmer);
+                                colors[i+1] = Math.min(1.0, 0.9 + treble * 0.3 * shimmer);
+                                colors[i+2] = Math.min(1.0, 0.8 + treble * 0.3 * smoothTransition * shimmer);
+                            } else {
+                                // 紫粉主题
+                                colors[i] = Math.min(1.0, 0.9 + highMid * 0.3 * shimmer);
+                                colors[i+1] = Math.min(1.0, 0.3 + treble * 0.3 * smoothTransition * shimmer);
+                                colors[i+2] = Math.min(1.0, 0.9 + treble * 0.3 * smoothTransition * shimmer);
+                            }
+                            break;
+                    }
+                }
+                
+                geometry.attributes.position.needsUpdate = true;
+                geometry.attributes.color.needsUpdate = true;
+                
+                // 动态相机运动系统 - 大幅增加运动感
+                const time = Date.now() * 0.001;
+                
+                // 动态相机路径 - 更复杂的轨迹
+                const cameraPathX = Math.sin(time * 0.3) * Math.cos(time * 0.2) * 10;
+                const cameraPathY = Math.cos(time * 0.4) * Math.sin(time * 0.3) * 8;
+                
+                // 音乐响应相机抖动
+                const shakeFactor = (bass > 0.7) ? (bass - 0.7) * 5 : 0;
+                const shakeX = (Math.random() - 0.5) * shakeFactor;
+                const shakeY = (Math.random() - 0.5) * shakeFactor;
+                
+                // 动态变焦效果
+                const zoomEffect = 45 - (bass * 5) - (mid * 3);
+                
+                // 相机位置计算
+                camera.position.x = cameraPathX + shakeX + (bass * 8 * Math.sin(time));
+                camera.position.y = cameraPathY + shakeY + (mid * 6 * Math.cos(time * 1.5));
+                camera.position.z = zoomEffect + Math.sin(time * 0.2) * 8 * (1 + treble);
+                camera.lookAt(scene.position);
+            }
+            
+            renderer.render(scene, camera);
+        }
+        
+        // Helper function to get average volume from a frequency range
+        function getAverageVolume(array, start, end) {
+            let values = 0;
+            let average;
+            
+            const length = Math.min(end, array.length) - start;
+            
+            // Get all the frequency amplitudes
+            for (let i = start; i < start + length; i++) {
+                values += array[i];
+            }
+            
+            average = values / length;
+            return average;
+        }
+        
+        // 移除圆形纹理函数，使用默认的方形粒子
+        
+        // Initialize everything
+        init();
+    </script>
+</body>
+</html>
